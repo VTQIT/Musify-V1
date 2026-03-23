@@ -8,6 +8,7 @@ A modern, Spotify-inspired web music player that automatically detects and strea
 - **Spotify UI**: Dark mode, responsive design, and smooth animations.
 - **Playback Controls**: Play/Pause, Seek, Volume, Next/Prev, Shuffle, and Loop.
 - **GitHub Integration**: Streams directly from GitHub raw URLs.
+- **Waveform Visualizer**: Real-time waveform display for the currently playing track using `wavesurfer.js`.
 - **Album Art**: Uses `cover.jpg` from the repo or generates placeholders.
 
 ## Configuration
@@ -31,6 +32,19 @@ Default values are set in `src/App.tsx` if these are not provided.
 3. **Configure Environment Variables**:
    - Add `VITE_GITHUB_OWNER`, `VITE_GITHUB_REPO`, and `VITE_GITHUB_PATH`.
 4. **Deploy**: Click "Deploy". Vercel will automatically detect the Vite setup.
+
+## Deployment on GitHub Pages
+
+1. **Update `vite.config.ts`**:
+   - Uncomment the `base` line and set it to your repository name: `base: '/your-repo-name/'`.
+2. **Install `gh-pages`**: `npm install gh-pages --save-dev`.
+3. **Add scripts to `package.json`**:
+   ```json
+   "predeploy": "npm run build",
+   "deploy": "gh-pages -d dist"
+   ```
+4. **Deploy**: Run `npm run deploy`.
+5. **Configure GitHub**: In your repo settings, go to "Pages" and set the source to the `gh-pages` branch.
 
 ## How to add music
 

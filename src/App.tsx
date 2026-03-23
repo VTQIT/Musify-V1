@@ -17,16 +17,18 @@ import {
   Github,
   Loader2,
   MoreHorizontal,
-  Clock
+  Clock,
+  Waves
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import WaveSurfer from 'wavesurfer.js';
 import { Song, RepeatMode } from './types';
 import { fetchSongsFromGithub } from './services/githubService';
 
 // Default configuration - can be overridden by env vars
-const DEFAULT_OWNER = import.meta.env.VITE_GITHUB_OWNER || 'rafaelreis-hotmart';
-const DEFAULT_REPO = import.meta.env.VITE_GITHUB_REPO || 'Audio-Sample-Files';
-const DEFAULT_PATH = import.meta.env.VITE_GITHUB_PATH || 'audio';
+const DEFAULT_OWNER = import.meta.env.VITE_GITHUB_OWNER || 'VTQIT';
+const DEFAULT_REPO = import.meta.env.VITE_GITHUB_REPO || 'Musify-V1';
+const DEFAULT_PATH = import.meta.env.VITE_GITHUB_PATH || 'music';
 
 export default function App() {
   const [songs, setSongs] = useState<Song[]>([]);
@@ -41,9 +43,10 @@ export default function App() {
   const [isShuffle, setIsShuffle] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [isWaveformReady, setIsWaveformReady] = useState(false);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const progressRef = useRef<HTMLDivElement | null>(null);
+  const waveformRef = useRef<HTMLDivElement | null>(null);
+  const wavesurfer = useRef<WaveSurfer | null>(null);
 
   const currentSong = currentSongIndex !== null ? songs[currentSongIndex] : null;
 
@@ -75,26 +78,74 @@ export default function App() {
     loadSongs();
   }, []);
 
-  // Handle audio playback
+  // Initialize WaveSurfer
   useEffect(() => {
-    if (audioRef.current) {
-      if (isPlaying) {
-        audioRef.current.play().catch(e => {
-          console.error("Playback failed:", e);
-          setIsPlaying(false);
-        });
-      } else {
-        audioRef.current.pause();
-      }
-    }
-  }, [isPlaying, currentSongIndex]);
+    if (!waveformRef.current) return;
 
-  // Save last played to localStorage
+    const ws = WaveSurfer.create({
+      container: waveformRef.current,
+      waveColor: '#4b5563', // gray-600
+      progressColor: '#10b981', // emerald-500
+      cursorColor: 'transparent',
+      barWidth: 2,
+      barGap: 2,
+      barRadius: 3,
+      height: 40,
+      normalize: true,
+    });
+
+    wavesurfer.current = ws;
+
+    ws.on('ready', () => {
+      setDuration(ws.getDuration());
+      setIsWaveformReady(true);
+      if (isPlaying) ws.play();
+    });
+
+    ws.on('audioprocess', () => {
+      setCurrentTime(ws.getCurrentTime());
+    });
+
+    ws.on('finish', () => {
+      handleEnded();
+    });
+
+    ws.on('error', (e) => {
+      console.error('WaveSurfer error:', e);
+      setError('Failed to load audio file.');
+    });
+
+    return () => {
+      ws.destroy();
+    };
+  }, []);
+
+  // Handle song change
   useEffect(() => {
-    if (currentSong) {
+    if (currentSong && wavesurfer.current) {
+      setIsWaveformReady(false);
+      wavesurfer.current.load(currentSong.url);
       localStorage.setItem('lastPlayedSongId', currentSong.id);
     }
-  }, [currentSong]);
+  }, [currentSongIndex]);
+
+  // Handle play/pause sync
+  useEffect(() => {
+    if (wavesurfer.current && isWaveformReady) {
+      if (isPlaying) {
+        wavesurfer.current.play();
+      } else {
+        wavesurfer.current.pause();
+      }
+    }
+  }, [isPlaying, isWaveformReady]);
+
+  // Handle volume sync
+  useEffect(() => {
+    if (wavesurfer.current) {
+      wavesurfer.current.setVolume(isMuted ? 0 : volume);
+    }
+  }, [volume, isMuted]);
 
   const filteredSongs = useMemo(() => {
     return songs.filter(song => 
@@ -138,36 +189,16 @@ export default function App() {
     setIsPlaying(true);
   };
 
-  const handleTimeUpdate = () => {
-    if (audioRef.current) {
-      setCurrentTime(audioRef.current.currentTime);
-    }
-  };
-
-  const handleLoadedMetadata = () => {
-    if (audioRef.current) {
-      setDuration(audioRef.current.duration);
-    }
-  };
-
   const handleEnded = () => {
     if (repeatMode === 'one') {
-      if (audioRef.current) {
-        audioRef.current.currentTime = 0;
-        audioRef.current.play();
+      if (wavesurfer.current) {
+        wavesurfer.current.setTime(0);
+        wavesurfer.current.play();
       }
     } else if (repeatMode === 'all' || currentSongIndex !== songs.length - 1 || isShuffle) {
       handleNext();
     } else {
       setIsPlaying(false);
-    }
-  };
-
-  const handleProgressClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (progressRef.current && audioRef.current) {
-      const rect = progressRef.current.getBoundingClientRect();
-      const pos = (e.clientX - rect.left) / rect.width;
-      audioRef.current.currentTime = pos * duration;
     }
   };
 
@@ -180,19 +211,12 @@ export default function App() {
 
   const toggleMute = () => {
     setIsMuted(!isMuted);
-    if (audioRef.current) {
-      audioRef.current.muted = !isMuted;
-    }
   };
 
   const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const newVolume = parseFloat(e.target.value);
     setVolume(newVolume);
-    if (audioRef.current) {
-      audioRef.current.volume = newVolume;
-      audioRef.current.muted = newVolume === 0;
-      setIsMuted(newVolume === 0);
-    }
+    setIsMuted(newVolume === 0);
   };
 
   return (
@@ -272,14 +296,21 @@ export default function App() {
         {/* Content Area */}
         <div className="p-8 pb-32">
           <div className="flex flex-col md:flex-row items-end space-y-6 md:space-y-0 md:space-x-6 mb-8">
-            <div className="w-48 h-48 md:w-60 md:h-60 shadow-2xl rounded-lg overflow-hidden flex-shrink-0 bg-zinc-800 flex items-center justify-center">
+            <div className="w-48 h-48 md:w-60 md:h-60 shadow-2xl rounded-lg overflow-hidden flex-shrink-0 bg-zinc-800 flex items-center justify-center relative group">
               {currentSong ? (
-                <img 
-                  src={currentSong.coverUrl} 
-                  alt="Cover" 
-                  className="w-full h-full object-cover"
-                  referrerPolicy="no-referrer"
-                />
+                <>
+                  <img 
+                    src={currentSong.coverUrl} 
+                    alt="Cover" 
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                  {!isWaveformReady && (
+                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                      <Loader2 className="w-10 h-10 text-emerald-500 animate-spin" />
+                    </div>
+                  )}
+                </>
               ) : (
                 <Music className="w-20 h-20 text-zinc-700" />
               )}
@@ -383,7 +414,7 @@ export default function App() {
                       GitHub Repository
                     </div>
                     <div className="flex items-center justify-end text-sm text-gray-400 group-hover:text-white transition-colors">
-                      3:45
+                      --:--
                     </div>
                   </div>
                 ))}
@@ -396,7 +427,7 @@ export default function App() {
       {/* Player Bar */}
       <footer className="fixed bottom-0 left-0 right-0 h-24 bg-black border-t border-white/10 px-4 flex items-center justify-between z-20">
         {/* Current Song Info */}
-        <div className="flex items-center space-x-4 w-1/3 min-w-0">
+        <div className="flex items-center space-x-4 w-1/4 min-w-0">
           {currentSong && (
             <>
               <motion.div 
@@ -425,8 +456,8 @@ export default function App() {
           )}
         </div>
 
-        {/* Controls */}
-        <div className="flex flex-col items-center space-y-2 w-1/3 max-w-xl">
+        {/* Controls & Waveform */}
+        <div className="flex flex-col items-center space-y-2 w-1/2 max-w-2xl">
           <div className="flex items-center space-x-6">
             <button 
               onClick={() => setIsShuffle(!isShuffle)}
@@ -465,26 +496,26 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex items-center space-x-2 w-full">
+          <div className="flex items-center space-x-4 w-full px-4">
             <span className="text-[10px] text-gray-400 w-10 text-right">{formatTime(currentTime)}</span>
-            <div 
-              ref={progressRef}
-              onClick={handleProgressClick}
-              className="flex-grow h-1 bg-zinc-800 rounded-full cursor-pointer group relative"
-            >
-              <div 
-                className="absolute top-0 left-0 h-full bg-white group-hover:bg-emerald-500 rounded-full transition-colors"
-                style={{ width: `${(currentTime / duration) * 100}%` }}
-              >
-                <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full shadow-md hidden group-hover:block"></div>
-              </div>
+            <div className="flex-grow relative h-10 flex items-center">
+              <div ref={waveformRef} className="w-full" />
+              {!isWaveformReady && currentSong && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/20">
+                  <div className="flex space-x-1">
+                    {[1, 2, 3].map(i => (
+                      <div key={i} className="w-1 h-4 bg-emerald-500/50 animate-pulse rounded-full" style={{ animationDelay: `${i * 0.2}s` }} />
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
             <span className="text-[10px] text-gray-400 w-10">{formatTime(duration)}</span>
           </div>
         </div>
 
         {/* Volume & Extra */}
-        <div className="flex items-center justify-end space-x-3 w-1/3">
+        <div className="flex items-center justify-end space-x-3 w-1/4">
           <button className="text-gray-400 hover:text-white transition-colors">
             <Library className="w-5 h-5" />
           </button>
@@ -505,16 +536,6 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Hidden Audio Element */}
-      <audio 
-        ref={audioRef}
-        src={currentSong?.url}
-        onTimeUpdate={handleTimeUpdate}
-        onLoadedMetadata={handleLoadedMetadata}
-        onEnded={handleEnded}
-        preload="auto"
-      />
-
       <style>{`
         @keyframes bounce {
           0%, 100% { height: 3px; }
@@ -533,6 +554,11 @@ export default function App() {
           background: white;
           border-radius: 50%;
           cursor: pointer;
+        }
+
+        /* WaveSurfer styling */
+        #waveform canvas {
+          border-radius: 4px;
         }
       `}</style>
     </div>
